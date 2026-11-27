@@ -1,0 +1,4 @@
+# NREL 5 MW aerofoil Cylinder2 (Jonkman et al. 2009): alpha [deg], Cl, Cd
+  -180.00     0.000    0.3500
+     0.00     0.000    0.3500
+   180.00     0.000    0.3500

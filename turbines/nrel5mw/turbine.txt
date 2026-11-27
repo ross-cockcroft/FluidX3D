@@ -1,0 +1,7 @@
+# NREL 5 MW reference wind turbine (Jonkman et al. 2009, NREL/TP-500-38060), SI units and degrees
+blades      3
+tip_radius  63.0
+hub_radius  1.5
+shaft_tilt  5.0
+precone     2.5
+blade_file  blade.txt
