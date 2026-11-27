@@ -5,6 +5,9 @@
 #include "graphics.hpp"
 #include "units.hpp"
 #include "info.hpp"
+#ifdef ALM // fork extension
+#include "alm.hpp"
+#endif // ALM
 
 uint bytes_per_cell_host(); // returns the number of Bytes per cell allocated in host memory
 uint bytes_per_cell_device(); // returns the number of Bytes per cell allocated in device memory
@@ -65,6 +68,9 @@ private:
 
 	void allocate(Device& device); // allocate all memory for data fields on host and device and set up kernels
 	string device_defines(const Device_Info& device_info) const; // returns preprocessor constants for embedding in OpenCL C code
+#ifdef ALM // fork extension
+	friend class ALM_Domain;
+#endif // ALM
 
 public:
 	Memory<float> rho; // density of every cell
@@ -424,6 +430,9 @@ public:
 #ifdef PARTICLES
 	Memory<float>* particles; // particle positions
 #endif // PARTICLES
+#ifdef ALM // fork extension
+	Actuator_Line_Model alm;
+#endif // ALM
 
 	LBM(const uint Nx, const uint Ny, const uint Nz, const uint Dx, const uint Dy, const uint Dz, const float nu, const float fx=0.0f, const float fy=0.0f, const float fz=0.0f, const float sigma=0.0f, const float alpha=0.0f, const float beta=0.0f, const uint particles_N=0u, const float particles_rho=0.0f); // compiles OpenCL C code and allocates memory
 	LBM(const uint Nx, const uint Ny, const uint Nz, const float nu, const float fx=0.0f, const float fy=0.0f, const float fz=0.0f, const float sigma=0.0f, const float alpha=0.0f, const float beta=0.0f, const uint particles_N=0u, const float particles_rho=1.0f); // compiles OpenCL C code and allocates memory

@@ -93,6 +93,10 @@ void Info::print_initialize(LBM* lbm) {
 	println("| Thermal Diff.   | "+alignr(57u, /**********************************************************************************/ to_string(lbm->get_alpha(), 8u))+" |");
 	println("| Thermal Exp.    | "+alignr(57u, /***********************************************************************************/ to_string(lbm->get_beta(), 8u))+" |");
 #endif // TEMPERATURE
+#ifdef ALM // fork extension
+	println("| Actuator Points | "+alignr(57u, lbm->alm.info())+" |");
+	for(uint k=0u; k<(uint)lbm->alm.turbine.size(); k++) println("| Turbine "+alignl(7u, to_string(k+1u))+" | "+alignr(57u, lbm->alm.turbine[k].info())+" |");
+#endif // ALM
 #ifndef INTERACTIVE_GRAPHICS_ASCII
 	println("|---------.-------'-----.-----------.-------------------.---------------------|");
 	println("| MLUPs   | Bandwidth   | Steps/s   | Current Step      | "+string(steps==max_ulong?"Elapsed Time  ":"Time Remaining")+"      |");

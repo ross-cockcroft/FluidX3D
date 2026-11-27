@@ -58,6 +58,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\alm.cpp" />
     <ClCompile Include="src\graphics.cpp" />
     <ClCompile Include="src\info.cpp" />
     <ClCompile Include="src\kernel.cpp" />
@@ -68,6 +69,7 @@
     <ClCompile Include="src\shapes.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\alm.hpp" />
     <ClInclude Include="src\defines.hpp" />
     <ClInclude Include="src\graphics.hpp" />
     <ClInclude Include="src\info.hpp" />

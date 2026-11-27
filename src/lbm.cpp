@@ -479,6 +479,10 @@ string LBM_Domain::device_defines(const Device_Info& device_info) const { return
 	"\n	#define def_particles_N "+to_string(particles_N)+"ul"
 	"\n	#define def_particles_rho "+to_string(particles_rho)+"f"
 #endif // PARTICLES
+
+#ifdef ALM // fork extension
+	"\n	#define ALM"
+#endif // ALM
 ;}
 
 #ifdef GRAPHICS
@@ -790,6 +794,9 @@ LBM::~LBM() {
 	camera.allow_rendering = false;
 #endif // GRAPHICS
 	info.print_finalize();
+#ifdef ALM // fork extension
+	alm.finalize();
+#endif // ALM
 	for(uint d=0u; d<get_D(); d++) delete lbm_domain[d];
 	delete[] lbm_domain;
 }
@@ -932,10 +939,16 @@ void LBM::initialize() { // write all data fields to device and call kernel_init
 #endif // TEMPERATURE
 	for(uint d=0u; d<get_D(); d++) lbm_domain[d]->finish_queue();
 	for(uint d=0u; d<get_D(); d++) lbm_domain[d]->reset_time_step(); // set time step to 0 again
+#ifdef ALM // fork extension
+	alm.initialize(this);
+#endif // ALM
 	initialized = true;
 }
 
 void LBM::do_time_step() { // call kernel_stream_collide to perform one LBM time step
+#ifdef ALM // fork extension
+	alm.update();
+#endif // ALM
 #ifdef SURFACE
 	for(uint d=0u; d<get_D(); d++) lbm_domain[d]->enqueue_surface_0();
 #endif // SURFACE

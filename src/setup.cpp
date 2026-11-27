@@ -1364,3 +1364,113 @@ void main_setup() { // benchmark; required extensions in defines.hpp: BENCHMARK,
 	lbm.run();
 	//lbm.run(1000u); lbm.u.read_from_device(); println(lbm.u.x[lbm.index(Nx/2u, Ny/2u, Nz/2u)]); wait(); // test for binary identity
 } /**/
+
+
+/*void main_setup() { // ALM test (fork extension); required extensions in defines.hpp: ALM
+	// ################################################################## define simulation box size, viscosity and volume force ###################################################################
+	const uint Dx=1u, Dy=1u, Dz=1u, N=64u, T=200u;
+	LBM lbm(N, N, N, Dx, Dy, Dz, 0.02f);
+	// ###################################################################################### define geometry ######################################################################################
+	parallel_for(lbm.get_N(), [&](ulong n) { uint x=0u, y=0u, z=0u; lbm.coordinates(n, x, y, z);
+		lbm.u.x[n] = 0.05f+0.01f*sin(2.0f*pif*(float)y/(float)N);
+		lbm.u.y[n] = 0.01f*sin(2.0f*pif*(float)z/(float)N);
+		lbm.u.z[n] = 0.01f*sin(2.0f*pif*(float)x/(float)N);
+	});
+	uint seed = 42u;
+	for(uint i=0u; i<64u; i++) lbm.alm.sample_position.push_back(double3(8.0+(double)random(seed, (float)(N-16u)), 8.0+(double)random(seed, (float)(N-16u)), 8.0+(double)random(seed, (float)(N-16u))));
+	const float3 f = float3(1E-4f, -2E-5f, 3E-5f);
+	lbm.alm.force_position.push_back(double3(31.3, 32.7, 30.45));
+	lbm.alm.force.push_back(f);
+	lbm.alm.sigma = 2.0f;
+	lbm.u.read_from_device();
+	double P0[3] = { 0.0, 0.0, 0.0 };
+	for(ulong n=0ull; n<lbm.get_N(); n++) { P0[0] += (double)lbm.u.x[n]; P0[1] += (double)lbm.u.y[n]; P0[2] += (double)lbm.u.z[n]; }
+	lbm.run(T);
+	lbm.alm.update();
+	lbm.u.read_from_device();
+	lbm.rho.read_from_device();
+	lbm.F.read_from_device();
+	double err_u=0.0, err_rho=0.0;
+	for(uint p=0u; p<(uint)lbm.alm.sample_position.size(); p++) {
+		const double3 a = lbm.alm.sample_position[p]-double3(0.5);
+		const int bx=to_int(floor(a.x)), by=to_int(floor(a.y)), bz=to_int(floor(a.z));
+		double r=0.0, ux=0.0, uy=0.0, uz=0.0;
+		for(uint c=0u; c<8u; c++) {
+			const int i=(int)((c>>2)&1u), j=(int)((c>>1)&1u), k=(int)(c&1u);
+			const double w = (i ? a.x-(double)bx : 1.0-(a.x-(double)bx))*(j ? a.y-(double)by : 1.0-(a.y-(double)by))*(k ? a.z-(double)bz : 1.0-(a.z-(double)bz));
+			const ulong n = lbm.index((uint)(bx+i), (uint)(by+j), (uint)(bz+k));
+			r += w*(double)lbm.rho[n]; ux += w*(double)lbm.u.x[n]; uy += w*(double)lbm.u.y[n]; uz += w*(double)lbm.u.z[n];
+		}
+		err_u = fmax(err_u, sqrt(sq((double)lbm.alm.sample_u[p].x-ux)+sq((double)lbm.alm.sample_u[p].y-uy)+sq((double)lbm.alm.sample_u[p].z-uz))/sqrt(sq(ux)+sq(uy)+sq(uz)));
+		err_rho = fmax(err_rho, fabs((double)lbm.alm.sample_rho[p]-r)/r);
+	}
+	double Fs[3] = { 0.0, 0.0, 0.0 }, P[3] = { 0.0, 0.0, 0.0 };
+	ulong hash = 14695981039346656037ull;
+	for(ulong n=0ull; n<lbm.get_N(); n++) {
+		Fs[0] += (double)lbm.F.x[n]; Fs[1] += (double)lbm.F.y[n]; Fs[2] += (double)lbm.F.z[n];
+		P[0] += (double)lbm.rho[n]*(double)lbm.u.x[n]; P[1] += (double)lbm.rho[n]*(double)lbm.u.y[n]; P[2] += (double)lbm.rho[n]*(double)lbm.u.z[n];
+		hash = (hash^(ulong)as_uint(lbm.F.x[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.F.y[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.F.z[n]))*1099511628211ull;
+		hash = (hash^(ulong)as_uint(lbm.u.x[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.u.y[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.u.z[n]))*1099511628211ull;
+	}
+	for(uint p=0u; p<(uint)lbm.alm.sample_u.size(); p++) { hash = (hash^(ulong)as_uint(lbm.alm.sample_u[p].x))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.alm.sample_u[p].y))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.alm.sample_u[p].z))*1099511628211ull; }
+	const double fl = sqrt(sq((double)f.x)+sq((double)f.y)+sq((double)f.z));
+	const double err_F = sqrt(sq(Fs[0]-(double)f.x)+sq(Fs[1]-(double)f.y)+sq(Fs[2]-(double)f.z))/fl;
+	const double steps = (double)T+0.5;
+	const double err_P = sqrt(sq(P[0]-P0[0]-steps*(double)f.x)+sq(P[1]-P0[1]-steps*(double)f.y)+sq(P[2]-P0[2]-steps*(double)f.z))/(steps*fl);
+	print_info("ALM test: sampler vs update_fields: max relative error u = "+to_string(err_u, 9u)+", rho = "+to_string(err_rho, 9u));
+	print_info("ALM test: sum of F against point force: relative error = "+to_string(err_F, 9u));
+	print_info("ALM test: momentum gain against (T+1/2)*f: relative error = "+to_string(err_P, 6u));
+	print_info("ALM test: hash of F, u and samples for "+to_string(Dx)+"x"+to_string(Dy)+"x"+to_string(Dz)+" domains: "+to_string(hash));
+} /**/
+
+
+
+/*void main_setup() { // NREL 5 MW wind turbine (fork extension), turbine files in turbines/nrel5mw/; required extensions in defines.hpp: ALM, EQUILIBRIUM_BOUNDARIES, SUBGRID, optionally GRAPHICS
+	// ################################################################## define simulation box size, viscosity and volume force ###################################################################
+	ALM_Turbine turbine(get_exe_path()+"../turbines/nrel5mw/turbine.txt");
+	const float si_D=2.0f*(float)turbine.tip_radius, si_u=8.0f, si_rho=1.225f, si_nu=1.48E-5f;
+	const float lbm_D=50.632911f, lbm_u=0.05f;
+	units.set_m_kg_s(lbm_D, lbm_u, 1.0f, si_D, si_u, si_rho);
+	const uint3 lbm_N = uint3(1264u, 304u, 304u);
+	const ulong lbm_T = 50640ull;
+	LBM lbm(lbm_N, 1u, 1u, 1u, units.nu(si_nu));
+	// ###################################################################################### define geometry ######################################################################################
+	const uint Nx=lbm.get_Nx(), Ny=lbm.get_Ny(), Nz=lbm.get_Nz(); parallel_for(lbm.get_N(), [&](ulong n) { uint x=0u, y=0u, z=0u; lbm.coordinates(n, x, y, z);
+		lbm.u.x[n] = lbm_u;
+		if(x==0u||x==Nx-1u||y==0u||y==Ny-1u||z==0u||z==Nz-1u) lbm.flags[n] = TYPE_E;
+	});
+	turbine.hub = double3(4.5*(double)lbm_D, 0.5*(double)Ny, 0.5*(double)Nz);
+	turbine.rpm = 9.1577;
+	turbine.pitch = 0.0;
+	turbine.shaft_tilt = 0.0;
+	turbine.precone = 0.0;
+	turbine.points = 64u;
+	lbm.alm.sigma = 4.0f/sqrt(2.0f);
+	lbm.alm.turbine.push_back(turbine);
+	// ####################################################################### run simulation, export images and data ##########################################################################
+	const string path = get_exe_path()+"export/nrel5mw/";
+	lbm.run(0u, lbm_T);
+	const ulong T_rev = (ulong)(2.0*pi/(double)units.omega((float)(turbine.rpm*2.0*pi/60.0)));
+	double power_sum=0.0, thrust_sum=0.0;
+	ulong n_sum = 0ull;
+	write_file(path+"performance.dat", "# time step\ttime [s]\tpower [W]\tthrust [N]\n");
+	while(lbm.get_t()<lbm_T) {
+#if defined(GRAPHICS) && !defined(INTERACTIVE_GRAPHICS)
+		if(lbm.graphics.next_frame(lbm_T, 20.0f)) {
+			const float3 target = float3(7.5f*lbm_D-0.5f*(float)Nx, 0.0f, 0.0f);
+			lbm.graphics.visualization_modes = VIS_Q_CRITERION; lbm.graphics.slice_mode = 0;
+			lbm.graphics.set_camera_free(target+8.0f*lbm_D*float3(-0.596f, -0.710f, 0.375f), -130.0f, 22.0f, 45.0f);
+			lbm.graphics.write_frame(path+"q/");
+			lbm.graphics.visualization_modes = VIS_FIELD; lbm.graphics.slice_mode = 3; lbm.graphics.slice_z = (int)Nz/2;
+			lbm.graphics.set_camera_centered(-90.0f, 90.0f, 25.0f, 1.648722f);
+			lbm.graphics.write_frame(path+"slice/");
+		}
+#endif // GRAPHICS && !INTERACTIVE_GRAPHICS
+		lbm.run(1u, lbm_T);
+		const ALM_Turbine& t = lbm.alm.turbine[0];
+		if(lbm.get_t()%10ull==0ull) write_line(path+"performance.dat", to_string(lbm.get_t())+"\t"+to_string(units.si_t(lbm.get_t()), 4u)+"\t"+to_string(t.power, 1u)+"\t"+to_string(t.thrust, 1u));
+		if(lbm.get_t()+10ull*T_rev>=lbm_T) { power_sum += t.power; thrust_sum += t.thrust; n_sum++; }
+	}
+	lbm.alm.turbine[0].write_loads(path+"loads.dat");
+	print_info("NREL 5 MW: power = "+to_string(power_sum/(double)n_sum*1E-6, 3u)+" MW, thrust = "+to_string(thrust_sum/(double)n_sum*1E-3, 1u)+" kN, averaged over the last 10 revolutions");
+} /**/

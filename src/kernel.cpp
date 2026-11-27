@@ -2103,6 +2103,86 @@ string opencl_c_container() { return R( // ########################## begin of O
 } // integrate_particles()
 )+"#endif"+R( // PARTICLES
 
+)+"#ifdef ALM"+R( // fork extension
+)+R(int alm_wrap(const int g, const int N) {
+	return ((g%N)+N)%N;
+}
+)+R(bool alm_owned_cell(const int gx, const int gy, const int gz, uxx* n) {
+	const int hx=(int)(def_Dx>1u), hy=(int)(def_Dy>1u), hz=(int)(def_Dz>1u);
+	const int lx=gx-(def_Ox), ly=gy-(def_Oy), lz=gz-(def_Oz);
+	if(lx<hx||lx>=(int)def_Nx-hx||ly<hy||ly>=(int)def_Ny-hy||lz<hz||lz>=(int)def_Nz-hz) return false;
+	*n = (uxx)lx+((uxx)ly+(uxx)lz*(uxx)def_Ny)*(uxx)def_Nx;
+	return true;
+}
+)+R(kernel void alm_sample(const global fpxx* fi, const global float* rho, const global float* u, const global uchar* flags, const ulong t, const float fx, const float fy, const float fz, const global float* F, const global int* sample_base, const uint sample_N, global float* samples) {
+	const uint id = get_global_id(0);
+	if(id>=8u*sample_N) return;
+	const uint p=id/8u, c=id%8u;
+	const int gx = alm_wrap(sample_base[           p]+(int)((c>>2)&1u), (int)def_GNx);
+	const int gy = alm_wrap(sample_base[  sample_N+p]+(int)((c>>1)&1u), (int)def_GNy);
+	const int gz = alm_wrap(sample_base[2u*sample_N+p]+(int)( c    &1u), (int)def_GNz);
+	uxx n;
+	if(!alm_owned_cell(gx, gy, gz, &n)) return;
+	const uchar flagsn_bo = flags[n]&TYPE_BO;
+	float rhon, uxn, uyn, uzn;
+	if(flagsn_bo==TYPE_S) {
+		rhon = 1.0f;
+		uxn = u[                 n];
+		uyn = u[    def_N+(ulong)n];
+		uzn = u[2ul*def_N+(ulong)n];
+)+"#ifdef EQUILIBRIUM_BOUNDARIES"+R(
+	} else if(flagsn_bo==TYPE_E) {
+		rhon = rho[n];
+		uxn = u[                 n];
+		uyn = u[    def_N+(ulong)n];
+		uzn = u[2ul*def_N+(ulong)n];
+)+"#endif"+R( // EQUILIBRIUM_BOUNDARIES
+	} else {
+		uxx j[def_velocity_set];
+		neighbors(n, j);
+		float fhn[def_velocity_set];
+		load_f(n, fhn, fi, j, t);
+)+"#ifdef MOVING_BOUNDARIES"+R(
+		if(flagsn_bo==TYPE_MS) apply_moving_boundaries(fhn, j, u, flags);
+)+"#endif"+R( // MOVING_BOUNDARIES
+		calculate_rho_u(fhn, &rhon, &uxn, &uyn, &uzn);
+		const float rho2 = 0.5f/rhon;
+		uxn = clamp(fma(fx+F[                 n], rho2, uxn), -def_c, def_c);
+		uyn = clamp(fma(fy+F[    def_N+(ulong)n], rho2, uyn), -def_c, def_c);
+		uzn = clamp(fma(fz+F[2ul*def_N+(ulong)n], rho2, uzn), -def_c, def_c);
+	}
+	samples[4u*id   ] = rhon;
+	samples[4u*id+1u] = uxn;
+	samples[4u*id+2u] = uyn;
+	samples[4u*id+3u] = uzn;
+} // alm_sample()
+)+R(kernel void alm_spread(global float* F, const global uchar* flags, const global float* force_data, const global int* force_cell, const uint force_N, const uint p0, const uint p1, const float sigma_factor, const float r2_max, const int W, const int rx, const int ry, const int rz, const uint sx, const uint sy, const uint sz) {
+	const uint id = get_global_id(0);
+	if(id>=sx*sy*sz) return;
+	const int gx=rx+(int)(id%sx), gy=ry+(int)((id/sx)%sy), gz=rz+(int)(id/(sx*sy));
+	uxx n;
+	if(!alm_owned_cell(gx, gy, gz, &n)) return;
+	if((flags[n]&TYPE_BO)==TYPE_S) return;
+	float Fx=0.0f, Fy=0.0f, Fz=0.0f;
+	for(uint p=p0; p<p1; p++) {
+		const int cx=force_cell[p], cy=force_cell[force_N+p], cz=force_cell[2u*force_N+p];
+		if(gx<cx-W||gx>cx+W||gy<cy-W||gy>cy+W||gz<cz-W||gz>cz+W) continue;
+		const float dx = (float)(gx-cx)+0.5f-force_data[           p];
+		const float dy = (float)(gy-cy)+0.5f-force_data[   force_N+p];
+		const float dz = (float)(gz-cz)+0.5f-force_data[2u*force_N+p];
+		const float r2 = sq(dx)+sq(dy)+sq(dz);
+		if(r2>r2_max) continue;
+		const float wn = exp(sigma_factor*r2);
+		Fx = fma(wn, force_data[3u*force_N+p], Fx);
+		Fy = fma(wn, force_data[4u*force_N+p], Fy);
+		Fz = fma(wn, force_data[5u*force_N+p], Fz);
+	}
+	F[                 n] = Fx;
+	F[    def_N+(ulong)n] = Fy;
+	F[2ul*def_N+(ulong)n] = Fz;
+} // alm_spread()
+)+"#endif"+R( // ALM
+
 
 
 )+R(uint get_area(const uint direction) {

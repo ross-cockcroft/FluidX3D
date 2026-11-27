@@ -23,6 +23,7 @@
 //#define TEMPERATURE // enables temperature extension; set fixed-temperature cells with TYPE_T (similar to EQUILIBRIUM_BOUNDARIES); allocates an extra 32 (FP32) or 18 (FP16) Bytes/cell
 //#define SUBGRID // enables Smagorinsky-Lilly subgrid turbulence LES model to keep simulations with very large Reynolds number stable
 //#define PARTICLES // enables particles with immersed-boundary method (for 2-way coupling also activate VOLUME_FORCE and FORCE_FIELD; only supported in single-GPU)
+//#define ALM // fork extension: actuator line model for wind turbines
 
 //#define INTERACTIVE_GRAPHICS // enable interactive graphics; start/pause the simulation by pressing P; either Windows or Linux X11 desktop must be available; on Linux: change to "compile on Linux with X11" command in make.sh
 //#define INTERACTIVE_GRAPHICS_ASCII // enable interactive graphics in ASCII mode the console; start/pause the simulation by pressing P
@@ -84,6 +85,7 @@
 #undef TEMPERATURE
 #undef SUBGRID
 #undef PARTICLES
+#undef ALM
 #undef INTERACTIVE_GRAPHICS
 #undef INTERACTIVE_GRAPHICS_ASCII
 #undef GRAPHICS
@@ -100,6 +102,14 @@
 #ifdef PARTICLES // (rho, u) need to be updated exactly every LBM step
 #define UPDATE_FIELDS // update (rho, u, T) in every LBM step
 #endif // PARTICLES
+
+#ifdef ALM // fork extension
+#define VOLUME_FORCE
+#define FORCE_FIELD
+#if defined(D2Q9)||defined(SURFACE)||defined(PARTICLES)
+#error "ALM does not support D2Q9, SURFACE or PARTICLES (PARTICLES 2-way coupling resets F every time step)."
+#endif // D2Q9||SURFACE||PARTICLES
+#endif // ALM
 
 #if defined(INTERACTIVE_GRAPHICS) || defined(INTERACTIVE_GRAPHICS_ASCII)
 #define GRAPHICS
