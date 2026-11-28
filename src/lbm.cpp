@@ -140,6 +140,10 @@ void LBM_Domain::allocate(Device& device) {
 	kernel_object_torque = Kernel(device, N, "object_torque", F, flags, (uchar)0u, 0.0f, 0.0f, 0.0f, object_sum);
 #endif // FORCE_FIELD
 
+#ifdef FACE_BOUNDARIES // fork extension
+	kernel_update_faces = Kernel(device, 1ull, "update_faces", fi, rho, u, flags, t, fx, fy, fz, 0u, 0u);
+#endif // FACE_BOUNDARIES
+
 #ifdef MOVING_BOUNDARIES
 	kernel_update_moving_boundaries = Kernel(device, N, "update_moving_boundaries", u, flags);
 #endif // MOVING_BOUNDARIES
@@ -185,6 +189,12 @@ void LBM_Domain::allocate(Device& device) {
 void LBM_Domain::enqueue_initialize() { // call kernel_initialize
 	kernel_initialize.enqueue_run();
 }
+#ifdef FACE_BOUNDARIES // fork extension
+void LBM_Domain::enqueue_update_faces(const uint face, const uint mode) {
+	const uint a=face/2u, N[3]={ Nx, Ny, Nz };
+	kernel_update_faces.set_ranges((ulong)N[(a+1u)%3u]*(ulong)N[(a+2u)%3u]).set_parameters(4u, t, fx, fy, fz, face, mode).enqueue_run();
+}
+#endif // FACE_BOUNDARIES
 void LBM_Domain::enqueue_stream_collide() { // call kernel_stream_collide to perform one LBM time step
 	kernel_stream_collide.set_parameters(4u, t, fx, fy, fz).enqueue_run();
 }
@@ -479,7 +489,16 @@ string LBM_Domain::device_defines(const Device_Info& device_info) const { return
 
 #ifdef SUBGRID
 	"\n	#define SUBGRID"
+#ifdef SUBGRID_CS // fork extension
+	"\n	#define def_smagorinsky "+to_string(18.0f*sqrt(2.0f)*sq(SUBGRID_CS), 8u)+"f"
+#else // SUBGRID_CS
+	"\n	#define def_smagorinsky 0.76421222f"
+#endif // SUBGRID_CS
 #endif // SUBGRID
+
+#ifdef FACE_BOUNDARIES // fork extension
+	"\n	#define FACE_BOUNDARIES"
+#endif // FACE_BOUNDARIES
 
 #ifdef PARTICLES
 	"\n	#define PARTICLES"
@@ -956,6 +975,9 @@ void LBM::do_time_step() { // call kernel_stream_collide to perform one LBM time
 #ifdef ALM // fork extension
 	alm.update();
 #endif // ALM
+#ifdef FACE_BOUNDARIES // fork extension
+	for(uint f=0u; f<6u; f++) if(face_mode[f]!=0u) for(uint d=0u; d<get_D(); d++) lbm_domain[d]->enqueue_update_faces(f, face_mode[f]);
+#endif // FACE_BOUNDARIES
 #ifdef SURFACE
 	for(uint d=0u; d<get_D(); d++) lbm_domain[d]->enqueue_surface_0();
 #endif // SURFACE

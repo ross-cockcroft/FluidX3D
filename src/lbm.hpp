@@ -48,6 +48,9 @@ private:
 	Kernel kernel_object_torque; // add up torque around specified rotation_center for all cells flagged with flag_marker
 	ulong t_last_force_field = max_ulong; // optimization to not call kernel_update_force_field multiple times if F is already up-to-date
 #endif // FORCE_FIELD
+#ifdef FACE_BOUNDARIES // fork extension
+	Kernel kernel_update_faces;
+#endif // FACE_BOUNDARIES
 #ifdef MOVING_BOUNDARIES
 	Kernel kernel_update_moving_boundaries; // mark/unmark cells next to TYPE_S cells with velocity!=0 with TYPE_MS
 #endif // MOVING_BOUNDARIES
@@ -118,6 +121,9 @@ public:
 	void enqueue_object_force(const uchar flag_marker=TYPE_S); // add up force for all cells flagged with flag_marker
 	void enqueue_object_torque(const float3& rotation_center, const uchar flag_marker=TYPE_S); // add up torque around specified rotation_center for all cells flagged with flag_marker
 #endif // FORCE_FIELD
+#ifdef FACE_BOUNDARIES // fork extension
+	void enqueue_update_faces(const uint face, const uint mode);
+#endif // FACE_BOUNDARIES
 #ifdef MOVING_BOUNDARIES
 	void enqueue_update_moving_boundaries(); // mark/unmark cells next to TYPE_S cells with velocity!=0 with TYPE_MS
 #endif // MOVING_BOUNDARIES
@@ -437,6 +443,9 @@ public:
 #ifdef ALM // fork extension
 	Actuator_Line_Model alm;
 #endif // ALM
+#ifdef FACE_BOUNDARIES // fork extension
+	uint face_mode[6] = { 0u, 0u, 0u, 0u, 0u, 0u }; // faces x0, x1, y0, y1, z0, z1 of TYPE_E cells: 0 fixed, 1 outflow, 2 free slip
+#endif // FACE_BOUNDARIES
 
 	LBM(const uint Nx, const uint Ny, const uint Nz, const uint Dx, const uint Dy, const uint Dz, const float nu, const float fx=0.0f, const float fy=0.0f, const float fz=0.0f, const float sigma=0.0f, const float alpha=0.0f, const float beta=0.0f, const uint particles_N=0u, const float particles_rho=0.0f); // compiles OpenCL C code and allocates memory
 	LBM(const uint Nx, const uint Ny, const uint Nz, const float nu, const float fx=0.0f, const float fy=0.0f, const float fz=0.0f, const float sigma=0.0f, const float alpha=0.0f, const float beta=0.0f, const uint particles_N=0u, const float particles_rho=1.0f); // compiles OpenCL C code and allocates memory

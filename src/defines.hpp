@@ -24,6 +24,8 @@
 //#define SUBGRID // enables Smagorinsky-Lilly subgrid turbulence LES model to keep simulations with very large Reynolds number stable
 //#define PARTICLES // enables particles with immersed-boundary method (for 2-way coupling also activate VOLUME_FORCE and FORCE_FIELD; only supported in single-GPU)
 //#define ALM // fork extension: actuator line model for wind turbines, uses the flag TYPE_Y
+//#define FACE_BOUNDARIES // fork extension: outflow and free-slip box faces on TYPE_E cells, set lbm.face_mode
+//#define SUBGRID_CS 0.16f // fork extension: Smagorinsky constant for SUBGRID (default 0.173)
 
 //#define INTERACTIVE_GRAPHICS // enable interactive graphics; start/pause the simulation by pressing P; either Windows or Linux X11 desktop must be available; on Linux: change to "compile on Linux with X11" command in make.sh
 //#define INTERACTIVE_GRAPHICS_ASCII // enable interactive graphics in ASCII mode the console; start/pause the simulation by pressing P
@@ -102,6 +104,10 @@
 #ifdef PARTICLES // (rho, u) need to be updated exactly every LBM step
 #define UPDATE_FIELDS // update (rho, u, T) in every LBM step
 #endif // PARTICLES
+
+#ifdef FACE_BOUNDARIES // fork extension
+#define EQUILIBRIUM_BOUNDARIES
+#endif // FACE_BOUNDARIES
 
 #ifdef ALM // fork extension
 #define VOLUME_FORCE

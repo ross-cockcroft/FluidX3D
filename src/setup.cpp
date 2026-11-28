@@ -1520,3 +1520,66 @@ void main_setup() { // benchmark; required extensions in defines.hpp: BENCHMARK,
 	lbm.alm.turbine[0].write_loads(path+"loads.dat");
 	print_info("NREL 5 MW: power = "+to_string(power_sum/(double)n_sum*1E-6, 3u)+" MW, thrust = "+to_string(thrust_sum/(double)n_sum*1E-3, 1u)+" kN, averaged over the last 10 revolutions");
 } /**/
+
+
+/*void main_setup() { // NREL 5 MW benchmark of Martinez-Tossas et al. (2018) with the actuator line model (fork extension), turbine files in turbines/nrel5mw_benchmark/; required extensions in defines.hpp: ALM, FACE_BOUNDARIES, SUBGRID, SUBGRID_CS 0.16f
+	// ################################################################## define simulation box size, viscosity and volume force ###################################################################
+	const float lbm_D=64.0f, box_D=24.0f, eps_dx=10.0f/126.0f*lbm_D, lbm_u=0.05f;
+	units.set_m_kg_s(lbm_D, lbm_u, 1.0f, 126.0f, 8.0f, 1.22f);
+	const uint Nx=to_uint(box_D*lbm_D), Nyz=to_uint(6.0f*lbm_D);
+	const ulong N_ref=(ulong)to_uint(24.0f*lbm_D), lbm_T=40ull*N_ref, T_start=20ull*N_ref, T_out=(ulong)to_uint(1.0f/units.si_t(1ull));
+	LBM lbm(uint3(Nx, Nyz, Nyz), 1u, 1u, 1u, units.nu(1.82E-5f/1.22f));
+	// ###################################################################################### define geometry ######################################################################################
+	parallel_for(lbm.get_N(), [&](ulong n) { uint x=0u, y=0u, z=0u; lbm.coordinates(n, x, y, z);
+		lbm.u.x[n] = lbm_u;
+		if(x==0u||x==Nx-1u||z==0u||z==Nyz-1u) lbm.flags[n] = TYPE_E;
+	});
+	lbm.face_mode[1] = 1u;
+	lbm.face_mode[4] = lbm.face_mode[5] = 2u;
+	ALM_Turbine turbine(get_exe_path()+"../turbines/nrel5mw_benchmark/turbine.txt");
+	turbine.hub = double3(3.0*(double)lbm_D, 0.5*(double)Nyz, 0.5*(double)Nyz);
+	turbine.rpm = 9.155;
+	turbine.points = 64u;
+	lbm.alm.sigma = eps_dx/sqrt(2.0f);
+	lbm.alm.turbine.push_back(turbine);
+	const float stations[7] = { 0.0f, 1.0f, 3.0f, 6.0f, 9.0f, 12.0f, 15.0f };
+	uint S = 0u;
+	while(S<7u&&turbine.hub.x+(double)((stations[S]+1.0f)*lbm_D)<(double)Nx) S++;
+	for(uint s=0u; s<S; s++) for(uint k=0u; k<128u; k++) lbm.alm.sample_position.push_back(double3(turbine.hub.x+(double)(stations[s]*lbm_D), turbine.hub.y, turbine.hub.z+(double)lbm_D*(2.0*(double)k/127.0-1.0)));
+	// ####################################################################### run simulation, export images and data ##########################################################################
+	const string path = get_exe_path()+"export/nrel5mw_benchmark/";
+	lbm.run(0u, lbm_T);
+	const uint P = lbm.alm.turbine[0].point_count(), L = 128u*S;
+	vector<double> loads, wake, power, thrust;
+	while(lbm.get_t()<lbm_T) {
+		lbm.run(1u, lbm_T);
+		lbm.alm.update();
+		const ALM_Turbine& t = lbm.alm.turbine[0];
+		power.push_back(t.power);
+		thrust.push_back(t.thrust);
+		if(lbm.get_t()>=T_start&&lbm.get_t()%T_out==0ull) {
+			for(uint p=0u; p<P; p++) { loads.push_back(t.aoa[p]); loads.push_back(t.phi[p]); loads.push_back(t.cl[p]); loads.push_back(t.cd[p]); loads.push_back(t.u_rel[p]); loads.push_back(t.fn[p]); loads.push_back(t.ft[p]); }
+			for(uint p=0u; p<L; p++) wake.push_back((double)lbm.alm.sample_u[p].x/(double)lbm_u);
+		}
+	}
+	const ALM_Turbine& t = lbm.alm.turbine[0];
+	const uint R=(uint)(loads.size()/(7ull*(ulong)P)), r0=to_uint(0.9*(double)R), N=(uint)power.size(), n0=to_uint(0.9*(double)N);
+	string s = "r_m,alpha_deg,phi_deg,cl,cd,vrel,fn,ft\n";
+	for(uint i=0u; i<t.points; i++) {
+		double m[7] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+		for(uint r=r0; r<R; r++) for(uint b=0u; b<t.blades; b++) for(uint q=0u; q<7u; q++) m[q] += loads[(ulong)7u*((ulong)r*(ulong)P+(ulong)(b*t.points+i))+(ulong)q]/(double)((R-r0)*t.blades);
+		s += to_string(t.radius[i], 6u); for(uint q=0u; q<7u; q++) s += ","+to_string(m[q], 8u); s += "\n";
+	}
+	write_file(path+"span.csv", s);
+	s = "station_D,z_over_D,u_over_uinf\n";
+	for(uint p=0u; p<L; p++) {
+		double m = 0.0;
+		for(uint r=R/2u; r<R; r++) m += wake[(ulong)r*(ulong)L+(ulong)p]/(double)(R-R/2u);
+		s += to_string(stations[p/128u], 0u)+","+to_string(2.0*(double)(p%128u)/127.0-1.0, 6u)+","+to_string(m, 6u)+"\n";
+	}
+	write_file(path+"wake.csv", s);
+	double P_mean=0.0, T_mean=0.0;
+	for(uint n=n0; n<N; n++) { P_mean += power[n]/(double)(N-n0); T_mean += thrust[n]/(double)(N-n0); }
+	write_file(path+"performance.csv", "power_W,thrust_N\n"+to_string(P_mean, 2u)+","+to_string(T_mean, 2u)+"\n");
+	print_info("NREL 5 MW benchmark: power = "+to_string(P_mean*1E-6, 4u)+" MW, thrust = "+to_string(T_mean*1E-3, 2u)+" kN over the last 10% of the time steps");
+} /**/

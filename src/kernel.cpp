@@ -1670,7 +1670,7 @@ string opencl_c_container() { return R( // ########################## begin of O
 			Hxz += cxi*czi*fneqi; Hyz += cyi*czi*fneqi; Hzz += czi*czi*fneqi;
 		}
 		const float Q = sq(Hxx)+sq(Hyy)+sq(Hzz)+2.0f*(sq(Hxy)+sq(Hxz)+sq(Hyz)); // Q = H*H, turbulent eddy viscosity nut = (C*Delta)^2*|S|, intensity of local strain rate tensor |S|=sqrt(2*S*S)
-		w = 2.0f/(tau0+sqrt(sq(tau0)+0.76421222f*sqrt(Q)/rhon)); // 0.76421222 = 18*sqrt(2)*(C*Delta)^2, C = 1/pi*(2/(3*CK))^(3/4) = Smagorinsky-Lilly constant, CK = 3/2 = Kolmogorov constant, Delta = 1 = lattice constant
+		w = 2.0f/(tau0+sqrt(sq(tau0)+def_smagorinsky*sqrt(Q)/rhon)); // 0.76421222 = 18*sqrt(2)*(C*Delta)^2, C = 1/pi*(2/(3*CK))^(3/4) = Smagorinsky-Lilly constant, CK = 3/2 = Kolmogorov constant, Delta = 1 = lattice constant
 	} // modity LBM relaxation rate by increasing effective viscosity in regions of high strain rate (add turbulent eddy viscosity), nu_eff = nu_0+nu_t
 )+"#endif"+R( // SUBGRID
 
@@ -2139,6 +2139,38 @@ string opencl_c_container() { return R( // ########################## begin of O
 	particles[n] = p.x; // always store x-coordinate (invalidated or particles in domain)
 } // integrate_particles()
 )+"#endif"+R( // PARTICLES
+
+)+"#ifdef FACE_BOUNDARIES"+R( // fork extension
+)+R(kernel void update_faces(const global fpxx* fi, global float* rho, global float* u, const global uchar* flags, const ulong t, const float fx, const float fy, const float fz, const uint face, const uint mode) {
+	const uint id = get_global_id(0);
+	const uint a=face/2u, b=(a+1u)%3u, c=(a+2u)%3u;
+	const uint N[3] = { def_Nx, def_Ny, def_Nz };
+	if(id>=N[b]*N[c]) return;
+	const int G[3] = { (int)def_GNx, (int)def_GNy, (int)def_GNz }, O[3] = { def_Ox, def_Oy, def_Oz };
+	const int l = (face%2u==0u ? 0 : G[a]-1)-O[a];
+	if(l<0||l>=(int)N[a]) return;
+	uint x[3];
+	x[a] = (uint)l; x[b] = id%N[b]; x[c] = id/N[b];
+	const uxx n = (uxx)x[0]+((uxx)x[1]+(uxx)x[2]*(uxx)def_Ny)*(uxx)def_Nx;
+	if((flags[n]&TYPE_BO)!=TYPE_E) return;
+	x[a] = face%2u==0u ? x[a]+1u : x[a]-1u;
+	const uxx m = (uxx)x[0]+((uxx)x[1]+(uxx)x[2]*(uxx)def_Ny)*(uxx)def_Nx;
+	if((flags[m]&TYPE_BO)!=0u) return;
+	uxx j[def_velocity_set];
+	neighbors(m, j);
+	float fhm[def_velocity_set];
+	load_f(m, fhm, fi, j, t);
+	float rhom, uxm, uym, uzm;
+	calculate_rho_u(fhm, &rhom, &uxm, &uym, &uzm);
+	const float rho2 = 0.5f/rhom;
+	float um[3] = { fma(fx, rho2, uxm), fma(fy, rho2, uym), fma(fz, rho2, uzm) };
+	if(mode==2u) um[a] = 0.0f;
+	rho[n] = mode==1u ? 1.0f : rhom;
+	u[                 n] = um[0];
+	u[    def_N+(ulong)n] = um[1];
+	u[2ul*def_N+(ulong)n] = um[2];
+} // update_faces()
+)+"#endif"+R( // FACE_BOUNDARIES
 
 )+"#ifdef ALM"+R( // fork extension
 )+R(int alm_wrap(const int g, const int N) {
