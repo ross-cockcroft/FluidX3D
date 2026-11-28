@@ -1,0 +1,20 @@
+# NREL 5 MW blade of the waLBerla-wind native benchmark, chord tapered to 1 m at the tip: radius [m], chord [m], twist [deg], polar file
+   1.5000   3.542   13.308   ../nrel5mw/airfoils/Cylinder1.txt
+   2.8667   3.542   13.308   ../nrel5mw/airfoils/Cylinder1.txt
+   5.6000   3.854   13.308   ../nrel5mw/airfoils/Cylinder1.txt
+   8.3333   4.167   13.308   ../nrel5mw/airfoils/Cylinder2.txt
+  11.7500   4.557   13.308   ../nrel5mw/airfoils/DU40_A17.txt
+  15.8500   4.652   11.480   ../nrel5mw/airfoils/DU35_A17.txt
+  19.9500   4.458   10.162   ../nrel5mw/airfoils/DU35_A17.txt
+  24.0500   4.249    9.011   ../nrel5mw/airfoils/DU30_A17.txt
+  28.1500   4.007    7.795   ../nrel5mw/airfoils/DU25_A17.txt
+  32.2500   3.748    6.544   ../nrel5mw/airfoils/DU25_A17.txt
+  36.3500   3.502    5.361   ../nrel5mw/airfoils/DU21_A17.txt
+  40.4500   3.256    4.188   ../nrel5mw/airfoils/DU21_A17.txt
+  44.5500   3.010    3.125   ../nrel5mw/airfoils/NACA64_A17.txt
+  48.6500   2.764    2.319   ../nrel5mw/airfoils/NACA64_A17.txt
+  52.7500   2.518    1.526   ../nrel5mw/airfoils/NACA64_A17.txt
+  56.1667   2.313    0.863   ../nrel5mw/airfoils/NACA64_A17.txt
+  58.9000   2.086    0.370   ../nrel5mw/airfoils/NACA64_A17.txt
+  61.6333   1.419    0.106   ../nrel5mw/airfoils/NACA64_A17.txt
+  63.0000   1.000    0.000   ../nrel5mw/airfoils/NACA64_A17.txt

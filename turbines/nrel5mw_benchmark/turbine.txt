@@ -1,0 +1,7 @@
+# NREL 5 MW, benchmark of Martinez-Tossas et al. (2018), no tilt or precone
+blades      3
+tip_radius  63.0
+hub_radius  1.5
+shaft_tilt  0.0
+precone     0.0
+blade_file  blade.txt
