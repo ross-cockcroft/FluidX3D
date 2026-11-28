@@ -164,6 +164,13 @@ void LBM_Domain::allocate(Device& device) {
 	kernel_update_fields.add_parameters(gi, T);
 #endif // TEMPERATURE
 
+#ifdef ALM // fork extension
+	alm_F = Memory<float>(device, 1u, 3u);
+	alm_box = Memory<int>(device, 1u, 8u);
+	kernel_stream_collide.add_parameters(alm_F, alm_box, 0u);
+	kernel_update_fields.add_parameters(alm_F, alm_box, 0u);
+#endif // ALM
+
 #ifdef PARTICLES
 	particles = Memory<float>(device, (ulong)particles_N, 3u);
 	kernel_integrate_particles = Kernel(device, (ulong)particles_N, "integrate_particles", particles, u, flags, 1.0f);
@@ -833,7 +840,7 @@ void LBM::sanity_checks_constructor(const vector<Device_Info>& device_infos, con
 #ifndef VOLUME_FORCE
 	if(fx!=0.0f||fy!=0.0f||fz!=0.0f) print_error("Volume force is set in LBM constructor in main_setup(), but VOLUME_FORCE is not enabled. Uncomment \"#define VOLUME_FORCE\" in defines.hpp.");
 #else // VOLUME_FORCE
-#ifndef FORCE_FIELD
+#if !defined(FORCE_FIELD)&&!defined(ALM) // fork extension
 	if(fx==0.0f&&fy==0.0f&&fz==0.0f) print_warning("The VOLUME_FORCE extension is enabled but the volume force in LBM constructor is set to zero. You may disable the extension by commenting out \"#define VOLUME_FORCE\" in defines.hpp.");
 #endif // FORCE_FIELD
 #endif // VOLUME_FORCE

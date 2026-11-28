@@ -19,7 +19,7 @@ public:
 	Kernel kernel_alm_spread;
 	int x0=0, y0=0, z0=0, x1=0, y1=0, z1=0;
 
-	ALM_Domain(LBM_Domain* lbm_domain, const uint sample_N, const uint force_N);
+	ALM_Domain(LBM_Domain* lbm_domain, const uint sample_N, const uint force_N, const vector<int>& box);
 };
 
 class ALM_Airfoil {
@@ -54,6 +54,7 @@ public:
 
 	double thrust=0.0, torque=0.0, power=0.0;
 	vector<double> radius, aoa, phi, cl, cd, fn, ft, u_rel;
+	vector<double3> position;
 
 	ALM_Turbine() {}
 	ALM_Turbine(const string& file);
@@ -70,7 +71,6 @@ private:
 	vector<uint> polar_a, polar_b;
 	vector<double3> span, tangential, normal;
 	double3 axis = double3(1.0, 0.0, 0.0);
-	vector<double3> position;
 	vector<double3> u_filtered, u_filtered_old;
 
 	void initialize();
@@ -83,17 +83,20 @@ private:
 	LBM* lbm = nullptr;
 	ALM_Domain** domain = nullptr;
 	uint D = 0u;
-	uint sample_N=0u, force_N=0u;
-	uint user_sample_N=0u, user_force_N=0u, user_groups=0u;
-	bool turbines_added = false;
+	uint user_sample_N=0u, user_force_N=0u, sample_N=0u, force_N=0u;
 	int W = 1;
 	double sigma_factor = -0.5;
 	double normalisation = 1.0;
 	float r2_max = 1E30f;
+	vector<double3> point_sample, point_force;
+	vector<float3> point_u, point_f;
+	vector<float> point_rho;
+	vector<uint> group_start;
+	vector<int> cube, region;
 	vector<double> sample_weight;
 	vector<uint> sample_owner;
-	vector<int> region;
 
+	void collect_points();
 	double stencil_sum(const float f) const;
 	void sample();
 	void spread();
@@ -104,7 +107,7 @@ public:
 	vector<float3> sample_u;
 	vector<double3> force_position;
 	vector<float3> force;
-	vector<uint> force_group_start = vector<uint>(1u, 0u);
+	uint force_margin = 0u;
 	float sigma = 1.0f;
 	bool renormalised_cube = true;
 	vector<ALM_Turbine> turbine;
@@ -113,6 +116,7 @@ public:
 	void initialize(LBM* lbm);
 	void update();
 	void finalize();
+	double3 force_sum();
 	string info() const;
 };
 #endif // ALM

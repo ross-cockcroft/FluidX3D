@@ -1389,7 +1389,7 @@ void main_setup() { // benchmark; required extensions in defines.hpp: BENCHMARK,
 	lbm.alm.update();
 	lbm.u.read_from_device();
 	lbm.rho.read_from_device();
-	lbm.F.read_from_device();
+	const double3 Fs = lbm.alm.force_sum();
 	double err_u=0.0, err_rho=0.0;
 	for(uint p=0u; p<(uint)lbm.alm.sample_position.size(); p++) {
 		const double3 a = lbm.alm.sample_position[p]-double3(0.5);
@@ -1404,23 +1404,69 @@ void main_setup() { // benchmark; required extensions in defines.hpp: BENCHMARK,
 		err_u = fmax(err_u, sqrt(sq((double)lbm.alm.sample_u[p].x-ux)+sq((double)lbm.alm.sample_u[p].y-uy)+sq((double)lbm.alm.sample_u[p].z-uz))/sqrt(sq(ux)+sq(uy)+sq(uz)));
 		err_rho = fmax(err_rho, fabs((double)lbm.alm.sample_rho[p]-r)/r);
 	}
-	double Fs[3] = { 0.0, 0.0, 0.0 }, P[3] = { 0.0, 0.0, 0.0 };
+	double P[3] = { 0.0, 0.0, 0.0 };
 	ulong hash = 14695981039346656037ull;
 	for(ulong n=0ull; n<lbm.get_N(); n++) {
-		Fs[0] += (double)lbm.F.x[n]; Fs[1] += (double)lbm.F.y[n]; Fs[2] += (double)lbm.F.z[n];
 		P[0] += (double)lbm.rho[n]*(double)lbm.u.x[n]; P[1] += (double)lbm.rho[n]*(double)lbm.u.y[n]; P[2] += (double)lbm.rho[n]*(double)lbm.u.z[n];
-		hash = (hash^(ulong)as_uint(lbm.F.x[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.F.y[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.F.z[n]))*1099511628211ull;
 		hash = (hash^(ulong)as_uint(lbm.u.x[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.u.y[n]))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.u.z[n]))*1099511628211ull;
 	}
 	for(uint p=0u; p<(uint)lbm.alm.sample_u.size(); p++) { hash = (hash^(ulong)as_uint(lbm.alm.sample_u[p].x))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.alm.sample_u[p].y))*1099511628211ull; hash = (hash^(ulong)as_uint(lbm.alm.sample_u[p].z))*1099511628211ull; }
 	const double fl = sqrt(sq((double)f.x)+sq((double)f.y)+sq((double)f.z));
-	const double err_F = sqrt(sq(Fs[0]-(double)f.x)+sq(Fs[1]-(double)f.y)+sq(Fs[2]-(double)f.z))/fl;
+	const double err_F = sqrt(sq(Fs.x-(double)f.x)+sq(Fs.y-(double)f.y)+sq(Fs.z-(double)f.z))/fl;
 	const double steps = (double)T+0.5;
 	const double err_P = sqrt(sq(P[0]-P0[0]-steps*(double)f.x)+sq(P[1]-P0[1]-steps*(double)f.y)+sq(P[2]-P0[2]-steps*(double)f.z))/(steps*fl);
 	print_info("ALM test: sampler vs update_fields: max relative error u = "+to_string(err_u, 9u)+", rho = "+to_string(err_rho, 9u));
 	print_info("ALM test: sum of F against point force: relative error = "+to_string(err_F, 9u));
 	print_info("ALM test: momentum gain against (T+1/2)*f: relative error = "+to_string(err_P, 6u));
-	print_info("ALM test: hash of F, u and samples for "+to_string(Dx)+"x"+to_string(Dy)+"x"+to_string(Dz)+" domains: "+to_string(hash));
+	print_info("ALM test: hash of u and samples for "+to_string(Dx)+"x"+to_string(Dy)+"x"+to_string(Dz)+" domains: "+to_string(hash));
+} /**/
+
+
+
+/*void main_setup() { // ALM turbine test (fork extension), turbine files in turbines/nrel5mw/; required extensions in defines.hpp: ALM
+	// ################################################################## define simulation box size, viscosity and volume force ###################################################################
+	const uint Dx=1u, Dy=1u, Dz=1u, N=64u, T=100u;
+	ALM_Turbine turbine(get_exe_path()+"../turbines/nrel5mw/turbine.txt");
+	units.set_m_kg_s(32.0f, 0.05f, 1.0f, 2.0f*(float)turbine.tip_radius, 8.0f, 1.225f);
+	LBM lbm(N, N, N, Dx, Dy, Dz, 0.02f);
+	// ###################################################################################### define geometry ######################################################################################
+	parallel_for(lbm.get_N(), [&](ulong n) { lbm.u.x[n] = 0.05f; });
+	turbine.hub = double3(0.5*(double)N);
+	turbine.rpm = 9.1577;
+	turbine.points = 16u;
+	turbine.ramp_steps = 0ull;
+	lbm.alm.sigma = 1.0f;
+	lbm.alm.turbine.push_back(turbine);
+	// ####################################################################### run simulation, export images and data ##########################################################################
+	double err_polar = 0.0;
+	for(uint k=0u; k<(uint)turbine.airfoil.size(); k++) {
+		const ALM_Airfoil& a = turbine.airfoil[k];
+		double cl0, cd0, cl1, cd1;
+		for(uint i=0u; i+1u<(uint)a.alpha.size(); i++) {
+			a.coefficients(a.alpha[i], &cl0, &cd0);
+			a.coefficients(0.5*(a.alpha[i]+a.alpha[i+1u]), &cl1, &cd1);
+			err_polar = fmax(err_polar, fmax(fabs(cl0-a.cl[i])+fabs(cd0-a.cd[i]), fabs(cl1-0.5*(a.cl[i]+a.cl[i+1u]))+fabs(cd1-0.5*(a.cd[i]+a.cd[i+1u]))));
+		}
+		a.coefficients(a.alpha[0]-1.0, &cl0, &cd0);
+		err_polar = fmax(err_polar, fabs(cl0-a.cl[0])+fabs(cd0-a.cd[0]));
+	}
+	lbm.run(0u);
+	const ALM_Turbine& t = lbm.alm.turbine[0];
+	const double tilt=radians(t.shaft_tilt), cone=radians(t.precone), omega=(double)units.omega((float)(t.rpm*2.0*pi/60.0));
+	const double3 axis=double3(cos(tilt), 0.0, -sin(tilt)), up=double3(sin(tilt), 0.0, cos(tilt));
+	const double r = (double)units.x((float)(t.hub_radius+((double)t.points-0.5)*(t.tip_radius-t.hub_radius)/(double)t.points));
+	const double err_tip = length(t.position[t.points-1u]-(t.hub+r*(cos(cone)*up-sin(cone)*axis)));
+	lbm.run(T);
+	lbm.alm.update();
+	const double err_azimuth = fabs(t.azimuth-fmod(degrees((double)T*omega), 360.0)), tip_y = t.position[t.points-1u].y-t.hub.y;
+	const double azimuth = t.azimuth;
+	lbm.alm.update();
+	const double3 Fs = lbm.alm.force_sum();
+	const double thrust = (double)units.F((float)t.thrust);
+	print_info("ALM turbine test: polar interpolation error = "+to_string(err_polar, 9u)+", tip position error at t = 0: "+to_string(err_tip, 9u)+" cells");
+	print_info("ALM turbine test: azimuth error after "+to_string(T)+" steps = "+to_string(err_azimuth, 9u)+" deg, change on a second update = "+to_string(fabs(t.azimuth-azimuth), 9u)+" deg, tip y from the hub = "+to_string(tip_y, 4u)+" cells (negative for clockwise seen from upstream)");
+	print_info("ALM turbine test: spread force along the axis against the thrust: relative error = "+to_string(fabs(dot(Fs, axis)+thrust)/thrust, 9u));
+	print_info("ALM turbine test: power for "+to_string(Dx)+"x"+to_string(Dy)+"x"+to_string(Dz)+" domains: "+to_string(t.power, 6u)+" W");
 } /**/
 
 

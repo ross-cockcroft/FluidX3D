@@ -1486,6 +1486,21 @@ string opencl_c_container() { return R( // ########################## begin of O
 } // update_moving_boundaries()
 )+"#endif"+R( // MOVING_BOUNDARIES
 
+)+"#ifdef ALM"+R( // fork extension
+)+R(float3 alm_force(const uxx n, const global float* alm_F, const global int* alm_box, const uint alm_boxes) {
+	const uint3 xyz = coordinates(n);
+	for(uint b=0u; b<alm_boxes; b++) {
+		const global int* box = alm_box+8u*b;
+		const int x=(int)xyz.x-box[0], y=(int)xyz.y-box[1], z=(int)xyz.z-box[2];
+		if(x>=0&&x<box[3]&&y>=0&&y<box[4]&&z>=0&&z<box[5]) {
+			const uint i=(uint)(box[6]+x+(y+z*box[4])*box[3]), N=(uint)box[7];
+			return (float3)(alm_F[i], alm_F[N+i], alm_F[2u*N+i]);
+		}
+	}
+	return (float3)(0.0f, 0.0f, 0.0f);
+}
+)+"#endif"+R( // ALM
+
 
 
 )+R(kernel void stream_collide)+"("+R(global fpxx* fi, global float* rho, global float* u, global uchar* flags, const ulong t, const float fx, const float fy, const float fz // ) { // main LBM kernel
@@ -1498,6 +1513,9 @@ string opencl_c_container() { return R( // ########################## begin of O
 )+"#ifdef TEMPERATURE"+R(
 	, global fpxx* gi, global float* T // argument order is important
 )+"#endif"+R( // TEMPERATURE
+)+"#ifdef ALM"+R( // fork extension
+	, const global float* alm_F, const global int* alm_box, const uint alm_boxes
+)+"#endif"+R( // ALM
 )+") {"+R( // stream_collide()
 	const uxx n = get_global_id(0); // n = x+(y+z*Ny)*Nx
 )+"#ifdef CPU_BRANCHLESS_GUARD_CLAUSE"+R( // for CPUs, guard clause for halo/flags would cause thread divergence; avoid to continue as SIMD and enable unmasked SIMD load/store
@@ -1553,6 +1571,14 @@ string opencl_c_container() { return R( // ########################## begin of O
 		fzn += F[2ul*def_N+(ulong)n];
 	}
 )+"#endif"+R( // FORCE_FIELD
+)+"#ifdef ALM"+R( // fork extension
+	if(flagsn&TYPE_Y) {
+		const float3 alm_Fn = alm_force(n, alm_F, alm_box, alm_boxes);
+		fxn += alm_Fn.x;
+		fyn += alm_Fn.y;
+		fzn += alm_Fn.z;
+	}
+)+"#endif"+R( // ALM
 
 )+"#ifdef SURFACE"+R(
 	if(flagsn_su==TYPE_I) { // cell was interface, eventually initiate flag change
@@ -1857,6 +1883,9 @@ string opencl_c_container() { return R( // ########################## begin of O
 )+"#ifdef TEMPERATURE"+R(
 	, const global fpxx* gi, global float* T // argument order is important
 )+"#endif"+R( // TEMPERATURE
+)+"#ifdef ALM"+R( // fork extension
+	, const global float* alm_F, const global int* alm_box, const uint alm_boxes
+)+"#endif"+R( // ALM
 )+") {"+R( // update_fields()
 	const uxx n = get_global_id(0); // n = x+(y+z*Ny)*Nx
 	if(n>=(uxx)def_N||is_halo(n)) return; // don't execute update_fields() on halo
@@ -1884,6 +1913,14 @@ string opencl_c_container() { return R( // ########################## begin of O
 		fzn += F[2ul*def_N+(ulong)n];
 	}
 )+"#endif"+R( // FORCE_FIELD
+)+"#ifdef ALM"+R( // fork extension
+	if(flagsn&TYPE_Y) {
+		const float3 alm_Fn = alm_force(n, alm_F, alm_box, alm_boxes);
+		fxn += alm_Fn.x;
+		fyn += alm_Fn.y;
+		fzn += alm_Fn.z;
+	}
+)+"#endif"+R( // ALM
 
 )+"#ifdef TEMPERATURE"+R(
 	{ // separate block to avoid variable name conflicts
@@ -2114,7 +2151,11 @@ string opencl_c_container() { return R( // ########################## begin of O
 	*n = (uxx)lx+((uxx)ly+(uxx)lz*(uxx)def_Ny)*(uxx)def_Nx;
 	return true;
 }
-)+R(kernel void alm_sample(const global fpxx* fi, const global float* rho, const global float* u, const global uchar* flags, const ulong t, const float fx, const float fy, const float fz, const global float* F, const global int* sample_base, const uint sample_N, global float* samples) {
+)+R(kernel void alm_sample)+"("+R(const global fpxx* fi, const global float* rho, const global float* u, const global uchar* flags, const ulong t, const float fx, const float fy, const float fz, const global float* alm_F, const global int* alm_box, const uint alm_boxes, const global int* sample_base, const uint sample_N, global float* samples
+)+"#ifdef FORCE_FIELD"+R(
+	, const global float* F
+)+"#endif"+R( // FORCE_FIELD
+)+") {"+R(
 	const uint id = get_global_id(0);
 	if(id>=8u*sample_N) return;
 	const uint p=id/8u, c=id%8u;
@@ -2146,17 +2187,29 @@ string opencl_c_container() { return R( // ########################## begin of O
 		if(flagsn_bo==TYPE_MS) apply_moving_boundaries(fhn, j, u, flags);
 )+"#endif"+R( // MOVING_BOUNDARIES
 		calculate_rho_u(fhn, &rhon, &uxn, &uyn, &uzn);
+		float fxn=fx, fyn=fy, fzn=fz;
+)+"#ifdef FORCE_FIELD"+R(
+		fxn += F[                 n];
+		fyn += F[    def_N+(ulong)n];
+		fzn += F[2ul*def_N+(ulong)n];
+)+"#endif"+R( // FORCE_FIELD
+		if(flags[n]&TYPE_Y) {
+			const float3 alm_Fn = alm_force(n, alm_F, alm_box, alm_boxes);
+			fxn += alm_Fn.x;
+			fyn += alm_Fn.y;
+			fzn += alm_Fn.z;
+		}
 		const float rho2 = 0.5f/rhon;
-		uxn = clamp(fma(fx+F[                 n], rho2, uxn), -def_c, def_c);
-		uyn = clamp(fma(fy+F[    def_N+(ulong)n], rho2, uyn), -def_c, def_c);
-		uzn = clamp(fma(fz+F[2ul*def_N+(ulong)n], rho2, uzn), -def_c, def_c);
+		uxn = clamp(fma(fxn, rho2, uxn), -def_c, def_c);
+		uyn = clamp(fma(fyn, rho2, uyn), -def_c, def_c);
+		uzn = clamp(fma(fzn, rho2, uzn), -def_c, def_c);
 	}
 	samples[4u*id   ] = rhon;
 	samples[4u*id+1u] = uxn;
 	samples[4u*id+2u] = uyn;
 	samples[4u*id+3u] = uzn;
 } // alm_sample()
-)+R(kernel void alm_spread(global float* F, const global uchar* flags, const global float* force_data, const global int* force_cell, const uint force_N, const uint p0, const uint p1, const float sigma_factor, const float r2_max, const int W, const int rx, const int ry, const int rz, const uint sx, const uint sy, const uint sz) {
+)+R(kernel void alm_spread(global float* alm_F, const global int* alm_box, global uchar* flags, const global float* force_data, const global int* force_cell, const uint force_N, const uint g, const uint p0, const uint p1, const float sigma_factor, const float r2_max, const int W, const int rx, const int ry, const int rz, const uint sx, const uint sy, const uint sz) {
 	const uint id = get_global_id(0);
 	if(id>=sx*sy*sz) return;
 	const int gx=rx+(int)(id%sx), gy=ry+(int)((id/sx)%sy), gz=rz+(int)(id/(sx*sy));
@@ -2177,9 +2230,13 @@ string opencl_c_container() { return R( // ########################## begin of O
 		Fy = fma(wn, force_data[4u*force_N+p], Fy);
 		Fz = fma(wn, force_data[5u*force_N+p], Fz);
 	}
-	F[                 n] = Fx;
-	F[    def_N+(ulong)n] = Fy;
-	F[2ul*def_N+(ulong)n] = Fz;
+	const global int* box = alm_box+8u*g;
+	const int x=gx-(def_Ox)-box[0], y=gy-(def_Oy)-box[1], z=gz-(def_Oz)-box[2];
+	const uint i=(uint)(box[6]+x+(y+z*box[4])*box[3]), N=(uint)box[7];
+	alm_F[    i] = Fx;
+	alm_F[  N+i] = Fy;
+	alm_F[2u*N+i] = Fz;
+	flags[n] |= TYPE_Y;
 } // alm_spread()
 )+"#endif"+R( // ALM
 

@@ -3,44 +3,33 @@
 #include "lbm.hpp"
 #ifdef ALM
 
-ALM_Domain::ALM_Domain(LBM_Domain* lbm_domain, const uint sample_N, const uint force_N) {
+ALM_Domain::ALM_Domain(LBM_Domain* lbm_domain, const uint sample_N, const uint force_N, const vector<int>& box) {
 	Device& device = lbm_domain->device;
-	const uint Ns=max(sample_N, 1u), Nf=max(force_N, 1u);
+	const uint Ns=max(sample_N, 1u), Nf=max(force_N, 1u), G=(uint)box.size()/8u;
 	sample_base = Memory<int>(device, Ns, 3u);
 	samples = Memory<float>(device, 32ull*(ulong)Ns);
 	force_data = Memory<float>(device, Nf, 6u);
 	force_cell = Memory<int>(device, Nf, 3u);
-	kernel_alm_sample = Kernel(device, 8ull*(ulong)Ns, "alm_sample", lbm_domain->fi, lbm_domain->rho, lbm_domain->u, lbm_domain->flags, lbm_domain->get_t(), lbm_domain->get_fx(), lbm_domain->get_fy(), lbm_domain->get_fz(), lbm_domain->F, sample_base, sample_N, samples);
-	kernel_alm_spread = Kernel(device, 1ull, "alm_spread", lbm_domain->F, lbm_domain->flags, force_data, force_cell, force_N, 0u, 0u, 0.0f, 0.0f, 0, 0, 0, 0, 1u, 1u, 1u);
+	lbm_domain->alm_box = Memory<int>(device, max(G, 1u), 8u);
+	for(uint i=0u; i<(uint)box.size(); i++) lbm_domain->alm_box[i] = box[i];
+	lbm_domain->alm_box.write_to_device();
+	lbm_domain->alm_F = Memory<float>(device, max((uint)box[7], 1u), 3u);
+	Kernel& stream_collide = lbm_domain->kernel_stream_collide;
+	stream_collide.set_parameters(stream_collide.get_number_of_parameters()-3u, lbm_domain->alm_F, lbm_domain->alm_box, G);
+	Kernel& update_fields = lbm_domain->kernel_update_fields;
+	update_fields.set_parameters(update_fields.get_number_of_parameters()-3u, lbm_domain->alm_F, lbm_domain->alm_box, G);
+	kernel_alm_sample = Kernel(device, 8ull*(ulong)Ns, "alm_sample", lbm_domain->fi, lbm_domain->rho, lbm_domain->u, lbm_domain->flags, lbm_domain->get_t(), lbm_domain->get_fx(), lbm_domain->get_fy(), lbm_domain->get_fz(), lbm_domain->alm_F, lbm_domain->alm_box, G, sample_base, sample_N, samples);
+#ifdef FORCE_FIELD
+	kernel_alm_sample.add_parameters(lbm_domain->F);
+#endif // FORCE_FIELD
+	kernel_alm_spread = Kernel(device, 1ull, "alm_spread", lbm_domain->alm_F, lbm_domain->alm_box, lbm_domain->flags, force_data, force_cell, force_N, 0u, 0u, 0u, 0.0f, 0.0f, 0, 0, 0, 0, 1u, 1u, 1u);
 }
 
 void Actuator_Line_Model::initialize(LBM* lbm) {
 	finalize();
 	this->lbm = lbm;
 	D = lbm->get_D();
-	if(turbines_added) {
-		sample_position.resize(user_sample_N, double3(0.0));
-		force_position.resize(user_force_N, double3(0.0));
-		force.resize(user_force_N, float3(0.0f));
-		force_group_start.resize(user_groups, 0u);
-	}
-	user_sample_N = (uint)sample_position.size();
-	user_force_N = (uint)force_position.size();
-	user_groups = (uint)force_group_start.size();
-	if((uint)force.size()!=user_force_N) print_error("ALM: force has "+to_string((uint)force.size())+" entries, but force_position has "+to_string(user_force_N)+".");
-	if(force_group_start.empty()||force_group_start[0]!=0u) print_error("ALM: force_group_start must begin with 0.");
-	for(uint g=1u; g<user_groups; g++) if(force_group_start[g]<force_group_start[g-1u]||force_group_start[g]>user_force_N) print_error("ALM: force_group_start must be ascending and not exceed the number of force points.");
-	for(uint k=0u; k<(uint)turbine.size(); k++) {
-		turbine[k].initialize();
-		turbine[k].place(lbm->get_t());
-		force_group_start.push_back((uint)force_position.size());
-		sample_position.insert(sample_position.end(), turbine[k].position.begin(), turbine[k].position.end());
-		force_position.insert(force_position.end(), turbine[k].position.begin(), turbine[k].position.end());
-		force.insert(force.end(), turbine[k].position.size(), float3(0.0f));
-	}
-	turbines_added = !turbine.empty();
-	sample_N = (uint)sample_position.size();
-	force_N = (uint)force_position.size();
+	if(force.size()!=force_position.size()) print_error("ALM: force has "+to_string((uint)force.size())+" entries, but force_position has "+to_string((uint)force_position.size())+".");
 	if(sigma<=0.0f) print_error("ALM: sigma must be positive.");
 	sigma_factor = -0.5/sq((double)sigma);
 	if(renormalised_cube) {
@@ -53,20 +42,64 @@ void Actuator_Line_Model::initialize(LBM* lbm) {
 		r2_max = (float)sq(3.0*eps);
 		normalisation = pow(2.0*3.141592653589793*sq((double)sigma), 1.5);
 	}
-	sample_rho = vector<float>(sample_N, 1.0f);
-	sample_u = vector<float3>(sample_N, float3(0.0f));
-	sample_weight = vector<double>(8ull*(ulong)sample_N, 0.0);
-	sample_owner = vector<uint>(8ull*(ulong)sample_N, 0u);
-	region = vector<int>(6ull*force_group_start.size(), 0);
-	const uint Dx=lbm->get_Dx(), Dy=lbm->get_Dy();
-	const int NxD=(int)(lbm->get_Nx()/Dx), NyD=(int)(lbm->get_Ny()/Dy), NzD=(int)(lbm->get_Nz()/lbm->get_Dz());
+	user_sample_N = sample_N = (uint)sample_position.size();
+	user_force_N = force_N = (uint)force_position.size();
+	group_start.assign(1u, 0u);
+	for(uint k=0u; k<(uint)turbine.size(); k++) {
+		turbine[k].initialize();
+		group_start.push_back(force_N);
+		sample_N += turbine[k].point_count();
+		force_N += turbine[k].point_count();
+	}
+	point_sample.assign(sample_N, double3(0.0)); point_u.assign(sample_N, float3(0.0f)); point_rho.assign(sample_N, 1.0f);
+	point_force.assign(force_N, double3(0.0)); point_f.assign(force_N, float3(0.0f));
+	sample_u.assign(user_sample_N, float3(0.0f)); sample_rho.assign(user_sample_N, 1.0f);
+	sample_weight.assign(8ull*(ulong)sample_N, 0.0); sample_owner.assign(8ull*(ulong)sample_N, 0u);
+	collect_points();
+	const uint G = (uint)group_start.size();
+	const int GN[3] = { (int)lbm->get_Nx(), (int)lbm->get_Ny(), (int)lbm->get_Nz() };
+	cube.assign(6u*G, 0); region.assign(6u*G, 0);
+	for(uint g=0u; g<G; g++) {
+		int c[6] = { max_int, max_int, max_int, min_int, min_int, min_int };
+		if(g==0u) {
+			const int m = W+(int)force_margin;
+			for(uint p=0u; p<user_force_N; p++) {
+				const int x=to_int(floor(point_force[p].x)), y=to_int(floor(point_force[p].y)), z=to_int(floor(point_force[p].z));
+				c[0] = min(c[0], x-m); c[1] = min(c[1], y-m); c[2] = min(c[2], z-m);
+				c[3] = max(c[3], x+m+1); c[4] = max(c[4], y+m+1); c[5] = max(c[5], z+m+1);
+			}
+		} else {
+			const ALM_Turbine& t = turbine[g-1u];
+			const int h = to_int(ceil((double)units.x((float)t.tip_radius)))+W+1;
+			const int x=to_int(floor(t.hub.x)), y=to_int(floor(t.hub.y)), z=to_int(floor(t.hub.z));
+			c[0] = x-h; c[1] = y-h; c[2] = z-h; c[3] = x+h+1; c[4] = y+h+1; c[5] = z+h+1;
+		}
+		for(uint a=0u; a<3u; a++) { c[a] = max(c[a], 0); c[a+3u] = min(c[a+3u], GN[a]); }
+		for(uint a=0u; a<6u; a++) cube[6u*g+a] = (c[0]<c[3]&&c[1]<c[4]&&c[2]<c[5]) ? c[a] : 0;
+	}
+	const uint Dx=lbm->get_Dx(), Dy=lbm->get_Dy(), Dz=lbm->get_Dz();
+	const int N[3] = { GN[0]/(int)Dx, GN[1]/(int)Dy, GN[2]/(int)Dz }, H[3] = { (int)(Dx>1u), (int)(Dy>1u), (int)(Dz>1u) };
 	domain = new ALM_Domain*[D];
 	for(uint d=0u; d<D; d++) {
-		domain[d] = new ALM_Domain(lbm->lbm_domain[d], sample_N, force_N);
-		const int x=(int)((d%(Dx*Dy))%Dx), y=(int)((d%(Dx*Dy))/Dx), z=(int)(d/(Dx*Dy));
-		domain[d]->x0 = x*NxD; domain[d]->x1 = (x+1)*NxD;
-		domain[d]->y0 = y*NyD; domain[d]->y1 = (y+1)*NyD;
-		domain[d]->z0 = z*NzD; domain[d]->z1 = (z+1)*NzD;
+		const int o[3] = { (int)((d%(Dx*Dy))%Dx)*N[0], (int)((d%(Dx*Dy))/Dx)*N[1], (int)(d/(Dx*Dy))*N[2] };
+		vector<int> box(8u*G, 0);
+		int offset = 0;
+		for(uint g=0u; g<G; g++) {
+			int s[3];
+			for(uint a=0u; a<3u; a++) {
+				const int a0=max(cube[6u*g+a], o[a]), a1=min(cube[6u*g+a+3u], o[a]+N[a]);
+				s[a] = max(a1-a0, 0);
+				box[8u*g+a] = a0-o[a]+H[a];
+			}
+			if(s[0]==0||s[1]==0||s[2]==0) s[0] = s[1] = s[2] = 0;
+			box[8u*g+3u] = s[0]; box[8u*g+4u] = s[1]; box[8u*g+5u] = s[2]; box[8u*g+6u] = offset;
+			offset += s[0]*s[1]*s[2];
+		}
+		for(uint g=0u; g<G; g++) box[8u*g+7u] = offset;
+		domain[d] = new ALM_Domain(lbm->lbm_domain[d], sample_N, force_N, box);
+		domain[d]->x0 = o[0]; domain[d]->x1 = o[0]+N[0];
+		domain[d]->y0 = o[1]; domain[d]->y1 = o[1]+N[1];
+		domain[d]->z0 = o[2]; domain[d]->z1 = o[2]+N[2];
 	}
 }
 
@@ -82,22 +115,39 @@ string Actuator_Line_Model::info() const {
 	return to_string(sample_N)+" sample, "+to_string(force_N)+" force, sigma = "+to_string(sigma, 4u)+(renormalised_cube ? ", cube" : ", 3 eps")+(turbine.empty() ? "" : ", "+to_string((uint)turbine.size())+" turbine"+(turbine.size()>1u ? "s" : ""));
 }
 
-void Actuator_Line_Model::update() {
-	if(lbm==nullptr||domain==nullptr) return;
-	if((uint)sample_position.size()!=sample_N||(uint)force_position.size()!=force_N||(uint)force.size()!=force_N) print_error("ALM: the number of sample or force points changed after initialization.");
+void Actuator_Line_Model::collect_points() {
 	const ulong t = lbm->get_t();
+	for(uint p=0u; p<user_sample_N; p++) point_sample[p] = sample_position[p];
+	for(uint p=0u; p<user_force_N; p++) { point_force[p] = force_position[p]; point_f[p] = force[p]; }
 	for(uint k=0u, s=user_sample_N, f=user_force_N; k<(uint)turbine.size(); k++) {
 		turbine[k].place(t);
 		const uint n = turbine[k].point_count();
-		for(uint p=0u; p<n; p++) sample_position[s+p] = force_position[f+p] = turbine[k].position[p];
+		for(uint p=0u; p<n; p++) point_sample[s+p] = point_force[f+p] = turbine[k].position[p];
 		s += n; f += n;
 	}
+}
+
+void Actuator_Line_Model::update() {
+	if(lbm==nullptr||domain==nullptr) return;
+	if((uint)sample_position.size()!=user_sample_N||(uint)force_position.size()!=user_force_N||(uint)force.size()!=user_force_N) print_error("ALM: the number of sample or force points changed after initialization.");
+	collect_points();
 	if(sample_N>0u) sample();
+	for(uint p=0u; p<user_sample_N; p++) { sample_u[p] = point_u[p]; sample_rho[p] = point_rho[p]; }
 	for(uint k=0u, s=user_sample_N, f=user_force_N; k<(uint)turbine.size(); k++) {
-		turbine[k].compute_forces(sample_u.data()+s, sample_rho.data()+s, force.data()+f);
+		turbine[k].compute_forces(point_u.data()+s, point_rho.data()+s, point_f.data()+f);
 		s += turbine[k].point_count(); f += turbine[k].point_count();
 	}
 	if(force_N>0u) spread();
+}
+
+double3 Actuator_Line_Model::force_sum() {
+	double x=0.0, y=0.0, z=0.0;
+	for(uint d=0u; d<D; d++) {
+		Memory<float>& F = lbm->lbm_domain[d]->alm_F;
+		F.read_from_device();
+		for(ulong i=0ull; i<F.length(); i++) { x += (double)F.x[i]; y += (double)F.y[i]; z += (double)F.z[i]; }
+	}
+	return double3(x, y, z);
 }
 
 void Actuator_Line_Model::sample() {
@@ -105,7 +155,7 @@ void Actuator_Line_Model::sample() {
 	const uint Dx=lbm->get_Dx(), Dy=lbm->get_Dy();
 	const int NxD=GNx/(int)Dx, NyD=GNy/(int)Dy, NzD=GNz/(int)lbm->get_Dz();
 	for(uint p=0u; p<sample_N; p++) {
-		const double ax=sample_position[p].x-0.5, ay=sample_position[p].y-0.5, az=sample_position[p].z-0.5;
+		const double ax=point_sample[p].x-0.5, ay=point_sample[p].y-0.5, az=point_sample[p].z-0.5;
 		const int bx=to_int(floor(ax)), by=to_int(floor(ay)), bz=to_int(floor(az));
 		if(bx<-1||bx>=GNx||by<-1||by>=GNy||bz<-1||bz>=GNz) print_error("ALM: sample point "+to_string(p)+" lies outside the simulation box.");
 		const double x1=ax-(double)bx, y1=ay-(double)by, z1=az-(double)bz;
@@ -138,8 +188,8 @@ void Actuator_Line_Model::sample() {
 			const double w = sample_weight[8u*p+c];
 			rho += w*(double)s[0]; ux += w*(double)s[1]; uy += w*(double)s[2]; uz += w*(double)s[3];
 		}
-		sample_rho[p] = (float)rho;
-		sample_u[p] = float3((float)ux, (float)uy, (float)uz);
+		point_rho[p] = (float)rho;
+		point_u[p] = float3((float)ux, (float)uy, (float)uz);
 	}
 }
 
@@ -152,10 +202,9 @@ double Actuator_Line_Model::stencil_sum(const float f) const {
 }
 
 void Actuator_Line_Model::spread() {
-	const int GNx=(int)lbm->get_Nx(), GNy=(int)lbm->get_Ny(), GNz=(int)lbm->get_Nz();
 	for(uint p=0u; p<force_N; p++) {
-		const int cx=to_int(floor(force_position[p].x)), cy=to_int(floor(force_position[p].y)), cz=to_int(floor(force_position[p].z));
-		const float fx=(float)(force_position[p].x-(double)cx), fy=(float)(force_position[p].y-(double)cy), fz=(float)(force_position[p].z-(double)cz);
+		const int cx=to_int(floor(point_force[p].x)), cy=to_int(floor(point_force[p].y)), cz=to_int(floor(point_force[p].z));
+		const float fx=(float)(point_force[p].x-(double)cx), fy=(float)(point_force[p].y-(double)cy), fz=(float)(point_force[p].z-(double)cz);
 		double S = normalisation;
 		if(renormalised_cube) S = stencil_sum(fx)*stencil_sum(fy)*stencil_sum(fz);
 		for(uint d=0u; d<D; d++) {
@@ -164,19 +213,20 @@ void Actuator_Line_Model::spread() {
 			a->force_data[            p] = fx;
 			a->force_data[   force_N+p] = fy;
 			a->force_data[2u*force_N+p] = fz;
-			a->force_data[3u*force_N+p] = (float)((double)force[p].x/S);
-			a->force_data[4u*force_N+p] = (float)((double)force[p].y/S);
-			a->force_data[5u*force_N+p] = (float)((double)force[p].z/S);
+			a->force_data[3u*force_N+p] = (float)((double)point_f[p].x/S);
+			a->force_data[4u*force_N+p] = (float)((double)point_f[p].y/S);
+			a->force_data[5u*force_N+p] = (float)((double)point_f[p].z/S);
 		}
 	}
 	for(uint d=0u; d<D; d++) {
 		domain[d]->force_data.enqueue_write_to_device();
 		domain[d]->force_cell.enqueue_write_to_device();
 	}
-	const uint G = (uint)force_group_start.size();
+	const uint G = (uint)group_start.size();
 	for(uint g=0u; g<G; g++) {
-		const uint p0=force_group_start[g], p1=g+1u<G ? force_group_start[g+1u] : force_N;
+		const uint p0=group_start[g], p1=g+1u<G ? group_start[g+1u] : force_N;
 		int* r = region.data()+6u*g;
+		const int* c = cube.data()+6u*g;
 		int x0=max_int, y0=max_int, z0=max_int, x1=min_int, y1=min_int, z1=min_int;
 		for(uint p=p0; p<p1; p++) {
 			const int cx=domain[0]->force_cell.x[p], cy=domain[0]->force_cell.y[p], cz=domain[0]->force_cell.z[p];
@@ -188,14 +238,17 @@ void Actuator_Line_Model::spread() {
 			x1 = max(x1, r[3]); y1 = max(y1, r[4]); z1 = max(z1, r[5]);
 		}
 		if(x1<=x0) continue;
-		if(x0<0||y0<0||z0<0||x1>GNx||y1>GNy||z1>GNz) print_error("ALM: the spreading region of group "+to_string(g)+" reaches beyond the simulation box. Move the actuator points at least "+to_string(W+1)+" cells away from the box faces.");
+		if(x0<c[0]||y0<c[1]||z0<c[2]||x1>c[3]||y1>c[4]||z1>c[5]) {
+			if(g==0u) print_error("ALM: the prescribed force points left their force box. Increase force_margin, and keep the points at least "+to_string(W+1)+" cells inside the simulation box.");
+			print_error("ALM: turbine "+to_string(g)+" reaches beyond the simulation box. Keep its rotor at least "+to_string(W+1)+" cells away from the box faces.");
+		}
 		r[0]=x0; r[1]=y0; r[2]=z0; r[3]=x1; r[4]=y1; r[5]=z1;
 		for(uint d=0u; d<D; d++) {
 			ALM_Domain* a = domain[d];
 			const int rx0=max(x0, a->x0), ry0=max(y0, a->y0), rz0=max(z0, a->z0), rx1=min(x1, a->x1), ry1=min(y1, a->y1), rz1=min(z1, a->z1);
 			if(rx1<=rx0||ry1<=ry0||rz1<=rz0) continue;
 			const uint sx=(uint)(rx1-rx0), sy=(uint)(ry1-ry0), sz=(uint)(rz1-rz0);
-			a->kernel_alm_spread.set_ranges((ulong)sx*(ulong)sy*(ulong)sz).set_parameters(5u, p0, p1, (float)sigma_factor, r2_max, W, rx0, ry0, rz0, sx, sy, sz).enqueue_run();
+			a->kernel_alm_spread.set_ranges((ulong)sx*(ulong)sy*(ulong)sz).set_parameters(6u, g, p0, p1, (float)sigma_factor, r2_max, W, rx0, ry0, rz0, sx, sy, sz).enqueue_run();
 		}
 	}
 }

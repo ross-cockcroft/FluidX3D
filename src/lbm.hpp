@@ -86,6 +86,10 @@ public:
 #ifdef TEMPERATURE
 	Memory<float> T; // temperature of every cell
 #endif // TEMPERATURE
+#ifdef ALM // fork extension
+	Memory<float> alm_F;
+	Memory<int> alm_box;
+#endif // ALM
 #ifdef PARTICLES
 	Memory<float> particles; // particle positions
 #endif // PARTICLES
